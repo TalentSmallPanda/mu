@@ -7002,6 +7002,13 @@ impl GitPanel {
         )
     }
 
+    pub(crate) fn render_remote_button_for_status_bar(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        self.render_remote_button(cx)
+    }
+
     pub fn render_footer(
         &self,
         window: &mut Window,
