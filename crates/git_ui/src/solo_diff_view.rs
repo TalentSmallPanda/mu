@@ -20,8 +20,10 @@ use gpui::{
     HighlightStyle, IntoElement, Render, Subscription, Task, WeakEntity, Window,
 };
 use i18n::t;
-use language::{Anchor, Buffer, HighlightedText, OffsetRangeExt as _, Point};
-use multi_buffer::{MultiBuffer, PathKey, excerpt_context_lines};
+use language::{Buffer, HighlightedText};
+#[cfg(test)]
+use language::{Anchor, OffsetRangeExt as _, Point};
+use multi_buffer::MultiBuffer;
 use project::{
     Project, ProjectPath,
     git_store::{Repository, RepositoryId},
@@ -29,9 +31,10 @@ use project::{
 use settings::{Settings, SettingsStore, StatusStyle};
 use std::{
     any::{Any, TypeId},
-    ops::Range,
     sync::Arc,
 };
+#[cfg(test)]
+use std::ops::Range;
 use ui::{DiffStat, Divider, Tooltip, prelude::*};
 use util::paths::{PathExt as _, PathStyle};
 use workspace::{
@@ -243,34 +246,18 @@ impl SoloDiffView {
     fn build_multibuffer(
         buffer: Entity<Buffer>,
         diff: Entity<BufferDiff>,
-        showing_full_file: bool,
+        _showing_full_file: bool,
         cx: &mut Context<MultiBuffer>,
     ) -> MultiBuffer {
-        let (ranges, context_line_count) =
-            Self::excerpt_ranges(&buffer, &diff, showing_full_file, cx);
-
-        let mut multibuffer = MultiBuffer::without_headers(buffer.read(cx).capability());
-        multibuffer.set_excerpts_for_buffer(buffer, ranges, context_line_count, cx);
+        // 使用 singleton 模式以获得完整的导航体验，确保右侧编辑器始终是标准单文件缓冲，
+        // 从而保留 LSP 跳转、Minimap、Outline 等完整的语言服务与交互能力。
+        let mut multibuffer = MultiBuffer::singleton(buffer.clone(), cx);
         multibuffer.add_diff(diff, cx);
+        multibuffer.set_all_diff_hunks_expanded(cx);
         multibuffer
     }
 
-    fn excerpt_ranges(
-        buffer: &Entity<Buffer>,
-        diff: &Entity<BufferDiff>,
-        showing_full_file: bool,
-        cx: &App,
-    ) -> (Vec<Range<Point>>, u32) {
-        if showing_full_file {
-            (vec![Point::zero()..buffer.read(cx).max_point()], 0)
-        } else {
-            (
-                Self::hunk_ranges(buffer, diff, cx),
-                excerpt_context_lines(cx),
-            )
-        }
-    }
-
+    #[cfg(test)]
     fn hunk_ranges(
         buffer: &Entity<Buffer>,
         diff: &Entity<BufferDiff>,
@@ -326,21 +313,10 @@ impl SoloDiffView {
     }
 
     fn reset_excerpts(&self, cx: &mut Context<Self>) {
+        // 使用 singleton 模式后，文件始终完整显示，无需重建摘录，
+        // 只需更新滚动条标记的允许状态。
         let showing_full_file = self.showing_full_file;
-        let (ranges, context_line_count) =
-            Self::excerpt_ranges(&self.buffer, &self.diff, showing_full_file, cx);
-
         self.editor.update(cx, |editor, cx| {
-            let path = PathKey::for_buffer(&self.buffer, cx);
-            editor.remove_excerpts_for_path(path.clone(), cx);
-            editor.update_excerpts_for_path(
-                path,
-                self.buffer.clone(),
-                ranges,
-                context_line_count,
-                self.diff.clone(),
-                cx,
-            );
             editor.rhs_editor().update(cx, |editor, cx| {
                 editor.set_allow_git_diff_scrollbar_markers(showing_full_file, cx);
             });
@@ -826,7 +802,7 @@ mod tests {
     use multi_buffer::MultiBufferRow;
 
     #[gpui::test]
-    fn test_changes_only_multibuffer_has_one_buffer_and_expand_controls(cx: &mut TestAppContext) {
+    fn test_singleton_multibuffer_shows_full_file(cx: &mut TestAppContext) {
         let base_text = (0..20)
             .map(|line| format!("line {line}"))
             .collect::<Vec<_>>()
@@ -854,9 +830,10 @@ mod tests {
                 )
             });
 
-        assert!(!is_singleton);
+        // singleton 模式下整个文件始终完整显示，保留标准单文件缓冲的语言服务能力
+        assert!(is_singleton);
         assert_eq!(buffer_count, 1);
-        assert!(has_expand_controls);
+        assert!(!has_expand_controls);
     }
 }
 
